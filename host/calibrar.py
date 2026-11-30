@@ -12,6 +12,35 @@ def ruta_cal(pwm):
     return DATOS / f"calibracion_pwm{pwm}.json"
 
 
+def tabla(cal, n=12):
+    # mapa suavizado y monotono (w decreciente con u) muestreado en n niveles de velocidad
+    mapa = [m for m in cal["mapa"] if m[0] >= cal["u_contacto"] - 4]
+    us = [m[0] for m in mapa]
+    ws = [sum(m[1] for m in mapa[max(0, i - 2):i + 3]) / len(mapa[max(0, i - 2):i + 3]) for i in range(len(mapa))]
+    for i in range(1, len(ws)):
+        ws[i] = min(ws[i], ws[i - 1])
+    puntos = [(int(us[0]), ws[0])]
+    for k in range(1, n):
+        objetivo = ws[0] + (ws[-1] - ws[0]) * k / (n - 1)
+        i = next(j for j in range(len(ws)) if ws[j] <= objetivo)
+        if int(us[i]) > puntos[-1][0] and ws[i] < puntos[-1][1]:
+            puntos.append((int(us[i]), ws[i]))
+    return puntos
+
+
+def enviar_tabla(b, cal):
+    for u, w in tabla(cal):
+        b.enviar(f"w{u},{w:.1f}", pausa=0.05)
+
+
+def u_para(cal, wfin):
+    # accion fija de lazo abierto: el primer u del mapa cuya velocidad queda en o por debajo de wfin
+    for u, w in tabla(cal, n=40):
+        if w <= wfin:
+            return u
+    return cal["u_mitad"]
+
+
 def calibrar(b, pwm, espera=6):
     b.enviar(f"m{pwm}")
     time.sleep(espera)
@@ -30,6 +59,7 @@ def calibrar(b, pwm, espera=6):
     cal = {"pwm": pwm, "u_contacto": int(u0), "w0": float(w0), "u_mitad": int(um), "w_mitad": float(wm), "mapa": mapa}
     DATOS.mkdir(exist_ok=True)
     ruta_cal(pwm).write_text(json.dumps(cal, indent=2))
+    enviar_tabla(b, cal)
     return cal
 
 
@@ -38,6 +68,7 @@ def cargar(b, pwm, espera=6):
     cal = json.loads(ruta_cal(pwm).read_text())
     b.enviar(f"m{pwm}")
     b.enviar(f"q{cal['u_contacto']},{cal['w0']},{cal['u_mitad']},{cal['w_mitad']}")
+    enviar_tabla(b, cal)
     time.sleep(espera)
     return cal
 

@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from banco import Banco
-from calibrar import calibrar, cargar
+from calibrar import calibrar, cargar, u_para
 
 DATOS = Path(__file__).resolve().parent.parent / "datos"
 
@@ -90,8 +90,7 @@ if __name__ == "__main__":
     if a.modo == "pid":
         cmd = f"p{int(a.wfin)}"
     else:
-        pend = (cal["u_mitad"] - cal["u_contacto"]) / (cal["w0"] - cal["w_mitad"])
-        ufijo = a.ufijo or round(cal["u_contacto"] + (cal["w0"] - a.wfin) * pend)
+        ufijo = a.ufijo or u_para(cal, a.wfin)
         cmd = f"a{ufijo}"
 
     sello = datetime.now().strftime("%m%d_%H%M")

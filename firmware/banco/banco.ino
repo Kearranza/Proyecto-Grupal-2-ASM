@@ -25,7 +25,13 @@ unsigned long tickModo = 0;
 // calibracion
 int uContacto = 0, uMitad = 0;
 float w0 = 0, wMax = 0, wMitad = 0, sumaW = 0;
-int nW = 0, faseCal = 0;
+int nW = 0, faseCal = 0, nBajo = 0;
+
+// tabla de prealimentacion u -> w (u creciente, w decreciente), cargada desde el PC
+const int NTAB = 16;
+int tabU[NTAB];
+float tabW[NTAB];
+int nTab = 0;
 
 // escalon
 int uAntes = U_LIBRE, uDespues = U_LIBRE;
@@ -35,7 +41,7 @@ unsigned long ticksPre = 0, ticksPost = 0;
 float kp = 0.04, ki = 0.3, kd = 0.001, bandaI = 5;
 bool lazoCerrado = true, conFF = true, tustin = false;
 unsigned long rampaMs = 3000, sostenMs = 3000, adelantoMs = 200;
-float wFin = 160, wIni = 0, integral = 0, ePrev = 0, uFijo = 0, dither = 0;
+float wFin = 160, wIni = 0, integral = 0, ePrev = 0, uFijo = 0, dither = 3;
 float uMinCtl = 0, uMaxCtl = 0;
 
 // acepta un cambio solo si paso DEB_US desde el anterior; acumula el periodo entre ventanas
@@ -123,8 +129,12 @@ void pasoCalibrar() {
     float w = sumaW / nW;
     Serial.print(F("MAP,")); Serial.print(uServo); Serial.print(','); Serial.println(w, 1);
     // la referencia es la mayor velocidad vista antes del contacto, por si el motor seguia acelerando
+    // el contacto se confirma con 3 ventanas seguidas por debajo del 97 %, para no confundirlo con ruido
     if (uContacto == 0 && w > wMax) wMax = w;
-    if (uContacto == 0 && w < 0.97 * wMax) uContacto = uServo;
+    if (uContacto == 0) {
+      nBajo = (w < 0.97 * wMax) ? nBajo + 1 : 0;
+      if (nBajo == 3) uContacto = uServo - 2 * U_CAL_PASO;
+    }
     if (w < 0.5 * wMax || uServo >= U_MAX) {
       uMitad = uServo;
       wMitad = w;
@@ -152,8 +162,15 @@ void pasoEscalon() {
   }
 }
 
-// prealimentacion: recta entre (uContacto, wMax) y (uMitad, wMitad) del mapa de calibracion
+// prealimentacion: interpola la tabla del mapa de calibracion; sin tabla usa la recta contacto-mitad
 float uPrealim(float ref) {
+  if (nTab >= 2) {
+    if (ref >= tabW[0]) return tabU[0];
+    for (int i = 0; i < nTab - 1; i++) {
+      if (ref >= tabW[i + 1]) return tabU[i] + (tabW[i] - ref) * (tabU[i + 1] - tabU[i]) / (tabW[i] - tabW[i + 1]);
+    }
+    return tabU[nTab - 1];
+  }
   float pend = (uMitad - uContacto) / (wMax - wMitad);
   return uContacto + (wMax - ref) * pend;
 }
@@ -265,11 +282,21 @@ void ejecutar(String cmd) {
     wMax = resto.substring(i1 + 1, i2).toFloat();
     uMitad = resto.substring(i2 + 1, i3).toInt();
     wMitad = resto.substring(i3 + 1).toFloat();
+    nTab = 0;
     imprimirCal();
+  }
+  else if (c == 'w') {
+    // agrega un punto a la tabla de prealimentacion: w<u>,<rpm>
+    int i1 = resto.indexOf(',');
+    if (nTab < NTAB) {
+      tabU[nTab] = resto.substring(0, i1).toInt();
+      tabW[nTab] = resto.substring(i1 + 1).toFloat();
+      nTab++;
+    }
   }
   else if (c == 'c') {
     if (pwm == 0) { Serial.println(F("# encender el motor antes de calibrar")); return; }
-    uContacto = 0; uMitad = 0; faseCal = 0; sumaW = 0; nW = 0;
+    uContacto = 0; uMitad = 0; faseCal = 0; sumaW = 0; nW = 0; nBajo = 0; nTab = 0;
     ponerServo(U_LIBRE);
     modo = CALIBRAR; tickModo = tick;
     Serial.println(F("CAL_INICIO"));
