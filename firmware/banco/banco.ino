@@ -1,4 +1,4 @@
-// Banco de frenado: medicion de velocidad, calibracion del freno y pruebas a lazo abierto por serial
+// Banco de frenado: medicion, calibracion del freno, pruebas a lazo abierto y PID digital por serial
 #include <Servo.h>
 
 const byte PIN_SENSOR = 2, PIN_ENA = 5, PIN_IN1 = 7, PIN_IN2 = 8, PIN_SERVO = 9;
@@ -13,21 +13,30 @@ Servo freno;
 volatile byte estado = LOW;
 volatile unsigned long tCambio = 0, tUltimo = 0, sumaDt = 0;
 volatile unsigned int nDt = 0;
-float rpm = 0, rpmF = 0, alfa = 0.3;
+float rpm = 0, rpmF = 0, rpmFPrev = 0, alfa = 0.3;
 
 unsigned long tsMs = 20, tSig = 0, tick = 0;
 int pwm = 0, uServo = U_LIBRE;
 
-enum Modo { REPOSO, CALIBRAR, ESCALON };
+enum Modo { REPOSO, CALIBRAR, ESCALON, MANIOBRA };
 Modo modo = REPOSO;
 unsigned long tickModo = 0;
 
-int uContacto = 0;
-float w0 = 0, wMax = 0, sumaW = 0;
+// calibracion
+int uContacto = 0, uMitad = 0;
+float w0 = 0, wMax = 0, wMitad = 0, sumaW = 0;
 int nW = 0, faseCal = 0;
 
+// escalon
 int uAntes = U_LIBRE, uDespues = U_LIBRE;
 unsigned long ticksPre = 0, ticksPost = 0;
+
+// maniobra de frenado: referencia en rampa desde la velocidad inicial hasta wFin
+float kp = 0.04, ki = 0.3, kd = 0.001, bandaI = 5;
+bool lazoCerrado = true, conFF = true, tustin = false;
+unsigned long rampaMs = 3000, sostenMs = 3000, adelantoMs = 200;
+float wFin = 160, wIni = 0, integral = 0, ePrev = 0, uFijo = 0, dither = 0;
+float uMinCtl = 0, uMaxCtl = 0;
 
 // acepta un cambio solo si paso DEB_US desde el anterior; acumula el periodo entre ventanas
 void actualizar(byte nivel, unsigned long t) {
@@ -61,6 +70,7 @@ void medir() {
   interrupts();
   if (n > 0) rpm = 60.0e6 * n / (VENTANAS * (float)s);
   else if (parado) rpm = 0;
+  rpmFPrev = rpmF;
   rpmF = alfa * rpm + (1 - alfa) * rpmF;
 }
 
@@ -81,11 +91,10 @@ void detener() {
   Serial.println(F("# detenido"));
 }
 
-void registrar() {
-  Serial.print((tick - tickModo) * tsMs / 1000.0, 3); Serial.print(',');
-  Serial.print(uServo); Serial.print(',');
-  Serial.print(rpm, 1); Serial.print(',');
-  Serial.println(rpmF, 1);
+void imprimirCal() {
+  Serial.print(F("CAL_FIN,")); Serial.print(uContacto); Serial.print(',');
+  Serial.print(wMax, 1); Serial.print(','); Serial.print(uMitad); Serial.print(',');
+  Serial.println(wMitad, 1);
 }
 
 // mide w0 con el freno suelto (3 s) y luego sube u hasta que la velocidad cae 3 % (contacto) y luego al 50 %
@@ -117,7 +126,9 @@ void pasoCalibrar() {
     if (uContacto == 0 && w > wMax) wMax = w;
     if (uContacto == 0 && w < 0.97 * wMax) uContacto = uServo;
     if (w < 0.5 * wMax || uServo >= U_MAX) {
-      Serial.print(F("CAL_FIN,")); Serial.print(uContacto); Serial.print(','); Serial.println(wMax, 1);
+      uMitad = uServo;
+      wMitad = w;
+      imprimirCal();
       ponerServo(U_LIBRE);
       modo = REPOSO;
       return;
@@ -130,12 +141,92 @@ void pasoCalibrar() {
 void pasoEscalon() {
   unsigned long k = tick - tickModo;
   if (k == ticksPre) ponerServo(uDespues);
-  registrar();
+  Serial.print(k * tsMs / 1000.0, 3); Serial.print(',');
+  Serial.print(uServo); Serial.print(',');
+  Serial.print(rpm, 1); Serial.print(',');
+  Serial.println(rpmF, 1);
   if (k >= ticksPre + ticksPost) {
     ponerServo(uAntes);
     modo = REPOSO;
     Serial.println(F("FIN"));
   }
+}
+
+// prealimentacion: recta entre (uContacto, wMax) y (uMitad, wMitad) del mapa de calibracion
+float uPrealim(float ref) {
+  float pend = (uMitad - uContacto) / (wMax - wMitad);
+  return uContacto + (wMax - ref) * pend;
+}
+
+float referencia(float t) {
+  if (t <= 0) return wIni;
+  float tr = rampaMs / 1000.0;
+  if (t >= tr) return wFin;
+  return wIni + (wFin - wIni) * t / tr;
+}
+
+// 1 s con el freno suelto, rampa de referencia y sostenimiento; lazo cerrado (PID) o accion fija
+void pasoManiobra() {
+  unsigned long k = tick - tickModo;
+  unsigned long kPre = 1000 / tsMs;
+  float ts = tsMs / 1000.0;
+  float t = (float)k * ts - 1.0;
+  float ref = wIni, e = 0, u = U_LIBRE;
+
+  if (k < kPre) {
+    sumaW += rpm; nW++;
+    ponerServo(U_LIBRE);
+  } else {
+    if (k == kPre) { wIni = sumaW / nW; integral = 0; ePrev = 0; }
+    ref = referencia(t);
+    e = rpm - ref;
+    if (lazoCerrado) {
+      // la prealimentacion usa la referencia adelantada para compensar el retardo del servo y del contacto
+      float uff = conFF ? uPrealim(referencia(t + adelantoMs / 1000.0)) : uContacto;
+      float d = kd * (rpmF - rpmFPrev) / ts;
+      // banda muerta del integral: evita el ciclo limite que provoca la zona muerta del servo
+      float eI = (fabs(e) > bandaI) ? (tustin ? (e + ePrev) / 2 : e) : 0;
+      float iNueva = integral + ki * ts * eI;
+      u = uff + kp * e + iNueva + d;
+      // anti-windup: el integral solo avanza si la salida no queda saturada
+      if (u > uMaxCtl) u = uMaxCtl;
+      else if (u < uMinCtl) u = uMinCtl;
+      else integral = iNueva;
+    } else {
+      u = uFijo;
+    }
+    // dither: oscilacion pequena alrededor de u para que el servo no se quede pegado en su zona muerta
+    if (dither > 0) u += (tick % 2) ? dither : -dither;
+    ponerServo((int)(u + 0.5));
+    ePrev = e;
+  }
+
+  Serial.print(t, 3); Serial.print(',');
+  Serial.print(ref, 1); Serial.print(',');
+  Serial.print(rpm, 1); Serial.print(',');
+  Serial.print(rpmF, 1); Serial.print(',');
+  Serial.print(uServo); Serial.print(',');
+  Serial.println(e, 1);
+
+  if (k >= kPre + (rampaMs + sostenMs) / tsMs) {
+    ponerServo(U_LIBRE);
+    modo = REPOSO;
+    Serial.println(F("FIN"));
+  }
+}
+
+void iniciarManiobra(bool cerrado, float valor) {
+  if (uContacto == 0 || uMitad <= uContacto) { Serial.println(F("# calibrar primero (c o q)")); return; }
+  if (pwm == 0) { Serial.println(F("# encender el motor primero")); return; }
+  lazoCerrado = cerrado;
+  if (cerrado) wFin = valor;
+  else uFijo = valor;
+  uMinCtl = uContacto - 10;
+  uMaxCtl = uMitad + (uMitad - uContacto) / 2;
+  sumaW = 0; nW = 0;
+  modo = MANIOBRA; tickModo = tick;
+  Serial.println(F("INICIO"));
+  Serial.println(F("t_s,ref,rpm,rpm_f,u_us,e"));
 }
 
 void ejecutar(String cmd) {
@@ -144,16 +235,41 @@ void ejecutar(String cmd) {
   cmd.replace(" ", "");
   if (cmd.length() == 0) return;
   char c = cmd[0];
-  int v = cmd.substring(1).toInt();
+  String resto = cmd.substring(1);
+  int v = resto.toInt();
   if (c == 'x') { detener(); return; }
   if (modo != REPOSO) { Serial.println(F("# ocupado, usar x para detener")); return; }
   if (c == 'm') ponerMotor(v);
   else if (c == 'u') ponerServo(v);
   else if (c == 't') tsMs = constrain(v, 5, 200);
   else if (c == 'f') alfa = constrain(v, 1, 100) / 100.0;
+  else if (c == 'r') rampaMs = v;
+  else if (c == 'h') sostenMs = v;
+  else if (c == 'z') tustin = (v == 1);
+  else if (c == 'g') conFF = (v == 1);
+  else if (c == 'b') bandaI = resto.toFloat();
+  else if (c == 'l') adelantoMs = v;
+  else if (c == 'd') dither = resto.toFloat();
+  else if (c == 'k') {
+    float val = cmd.substring(2).toFloat();
+    if (cmd[1] == 'p') kp = val;
+    else if (cmd[1] == 'i') ki = val;
+    else if (cmd[1] == 'd') kd = val;
+    Serial.print(F("# kp=")); Serial.print(kp, 4); Serial.print(F(" ki=")); Serial.print(ki, 4);
+    Serial.print(F(" kd=")); Serial.println(kd, 4);
+  }
+  else if (c == 'q') {
+    // carga una calibracion guardada: q<uContacto>,<wMax>,<uMitad>,<wMitad>
+    int i1 = resto.indexOf(','), i2 = resto.indexOf(',', i1 + 1), i3 = resto.indexOf(',', i2 + 1);
+    uContacto = resto.substring(0, i1).toInt();
+    wMax = resto.substring(i1 + 1, i2).toFloat();
+    uMitad = resto.substring(i2 + 1, i3).toInt();
+    wMitad = resto.substring(i3 + 1).toFloat();
+    imprimirCal();
+  }
   else if (c == 'c') {
     if (pwm == 0) { Serial.println(F("# encender el motor antes de calibrar")); return; }
-    uContacto = 0; faseCal = 0; sumaW = 0; nW = 0;
+    uContacto = 0; uMitad = 0; faseCal = 0; sumaW = 0; nW = 0;
     ponerServo(U_LIBRE);
     modo = CALIBRAR; tickModo = tick;
     Serial.println(F("CAL_INICIO"));
@@ -165,6 +281,8 @@ void ejecutar(String cmd) {
     Serial.println(F("INICIO"));
     Serial.println(F("t_s,u_us,rpm,rpm_f"));
   }
+  else if (c == 'p') iniciarManiobra(true, v);
+  else if (c == 'a') iniciarManiobra(false, v);
 }
 
 void setup() {
@@ -181,7 +299,7 @@ void setup() {
   estado = digitalRead(PIN_SENSOR);
   attachInterrupt(digitalPinToInterrupt(PIN_SENSOR), isrSensor, CHANGE);
   tSig = millis() + tsMs;
-  Serial.println(F("# banco listo: m<pwm> u<us> c e<u> t<ms> f<alfa%> x"));
+  Serial.println(F("# banco listo"));
 }
 
 void loop() {
@@ -195,6 +313,7 @@ void loop() {
 
   if (modo == CALIBRAR) pasoCalibrar();
   else if (modo == ESCALON) pasoEscalon();
+  else if (modo == MANIOBRA) pasoManiobra();
   else if (tick % (500 / tsMs) == 0) {
     Serial.print(F("# pwm=")); Serial.print(pwm);
     Serial.print(F(" u=")); Serial.print(uServo);
