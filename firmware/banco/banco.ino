@@ -44,6 +44,20 @@ unsigned long rampaMs = 3000, sostenMs = 3000, adelantoMs = 200;
 float wFin = 160, wIni = 0, integral = 0, ePrev = 0, uFijo = 0, dither = 3;
 float uMinCtl = 0, uMaxCtl = 0;
 
+// antibloqueo: libera el freno si la velocidad cae bajo una fraccion de la inicial o desacelera demasiado rapido
+bool absOn = false, liberando = false;
+float absFrac = 0.3, absDecel = -800;
+unsigned long absLibMs = 120, tickFinLib = 0;
+int eventosAbs = 0;
+
+// perturbacion: escalon en el PWM del motor durante el sostenimiento
+int pertPwm = 0, pwmBase = 0;
+unsigned long pertMs = 4000;
+
+// programacion de ganancias segun la pendiente local del mapa del freno
+bool sched = false;
+float factor = 1;
+
 // acepta un cambio solo si paso DEB_US desde el anterior; acumula el periodo entre ventanas
 void actualizar(byte nivel, unsigned long t) {
   if (nivel != estado && t - tCambio > DEB_US) {
@@ -175,6 +189,14 @@ float uPrealim(float ref) {
   return uContacto + (wMax - ref) * pend;
 }
 
+// pendiente local del freno (rpm/us) en la tabla de prealimentacion, para la velocidad ref
+float pendLocal(float ref) {
+  for (int i = 0; i < nTab - 1; i++) {
+    if (ref >= tabW[i + 1] && ref <= tabW[i]) return (tabW[i] - tabW[i + 1]) / (float)max(1, tabU[i + 1] - tabU[i]);
+  }
+  return (wMax - wMitad) / (uMitad - uContacto);
+}
+
 float referencia(float t) {
   if (t <= 0) return wIni;
   float tr = rampaMs / 1000.0;
@@ -194,23 +216,39 @@ void pasoManiobra() {
     sumaW += rpm; nW++;
     ponerServo(U_LIBRE);
   } else {
-    if (k == kPre) { wIni = sumaW / nW; integral = 0; ePrev = 0; }
+    if (k == kPre) { wIni = sumaW / nW; integral = 0; ePrev = 0; liberando = false; eventosAbs = 0; }
     ref = referencia(t);
     e = rpm - ref;
+    if (pertPwm != 0 && t * 1000 >= pertMs && pwm == pwmBase) ponerMotor(pwmBase + pertPwm);
+    factor = 1;
+    if (sched && nTab >= 2) {
+      float kNom = (wMax - wMitad) / (uMitad - uContacto);
+      factor = constrain(kNom / pendLocal(referencia(t + adelantoMs / 1000.0)), 0.4f, 2.5f);
+    }
     if (lazoCerrado) {
       // la prealimentacion usa la referencia adelantada para compensar el retardo del servo y del contacto
       float uff = conFF ? uPrealim(referencia(t + adelantoMs / 1000.0)) : uContacto;
-      float d = kd * (rpmF - rpmFPrev) / ts;
+      float d = factor * kd * (rpmF - rpmFPrev) / ts;
       // banda muerta del integral: evita el ciclo limite que provoca la zona muerta del servo
       float eI = (fabs(e) > bandaI) ? (tustin ? (e + ePrev) / 2 : e) : 0;
-      float iNueva = integral + ki * ts * eI;
-      u = uff + kp * e + iNueva + d;
+      float iNueva = integral + factor * ki * ts * eI;
+      u = uff + factor * kp * e + iNueva + d;
       // anti-windup: el integral solo avanza si la salida no queda saturada
       if (u > uMaxCtl) u = uMaxCtl;
       else if (u < uMinCtl) u = uMinCtl;
       else integral = iNueva;
     } else {
       u = uFijo;
+    }
+    if (absOn) {
+      float dwdt = (rpmF - rpmFPrev) / ts;
+      if (liberando && tick >= tickFinLib) liberando = false;
+      if (!liberando && (rpm < absFrac * wIni || dwdt < absDecel)) {
+        liberando = true;
+        tickFinLib = tick + absLibMs / tsMs;
+        eventosAbs++;
+      }
+      if (liberando) { u = uContacto - 10; integral = 0; }
     }
     // dither: oscilacion pequena alrededor de u para que el servo no se quede pegado en su zona muerta
     if (dither > 0) u += (tick % 2) ? dither : -dither;
@@ -223,10 +261,14 @@ void pasoManiobra() {
   Serial.print(rpm, 1); Serial.print(',');
   Serial.print(rpmF, 1); Serial.print(',');
   Serial.print(uServo); Serial.print(',');
-  Serial.println(e, 1);
+  Serial.print(e, 1); Serial.print(',');
+  Serial.print(liberando ? 1 : 0); Serial.print(',');
+  Serial.println(factor, 2);
 
   if (k >= kPre + (rampaMs + sostenMs) / tsMs) {
     ponerServo(U_LIBRE);
+    ponerMotor(pwmBase);
+    if (absOn) { Serial.print(F("# eventos ABS: ")); Serial.println(eventosAbs); }
     modo = REPOSO;
     Serial.println(F("FIN"));
   }
@@ -241,9 +283,10 @@ void iniciarManiobra(bool cerrado, float valor) {
   uMinCtl = uContacto - 10;
   uMaxCtl = uMitad + (uMitad - uContacto) / 2;
   sumaW = 0; nW = 0;
+  pwmBase = pwm;
   modo = MANIOBRA; tickModo = tick;
   Serial.println(F("INICIO"));
-  Serial.println(F("t_s,ref,rpm,rpm_f,u_us,e"));
+  Serial.println(F("t_s,ref,rpm,rpm_f,u_us,e,abs,fac"));
 }
 
 void ejecutar(String cmd) {
@@ -267,6 +310,10 @@ void ejecutar(String cmd) {
   else if (c == 'b') bandaI = resto.toFloat();
   else if (c == 'l') adelantoMs = v;
   else if (c == 'd') dither = resto.toFloat();
+  else if (c == 'n') absOn = (v == 1);
+  else if (c == 'v') pertPwm = v;
+  else if (c == 'y') pertMs = v;
+  else if (c == 'j') sched = (v == 1);
   else if (c == 'k') {
     float val = cmd.substring(2).toFloat();
     if (cmd[1] == 'p') kp = val;

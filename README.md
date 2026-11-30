@@ -32,6 +32,9 @@
 | `b<rpm>` | Banda muerta del integral (5 rpm) |
 | `l<ms>` | Adelanto de la prealimentación (200 ms) |
 | `d<us>` | Amplitud del dither del servo (3 µs; 0 = apagado) |
+| `n<0/1>` | Antibloqueo desactivado / activado |
+| `v<pwm>` / `y<ms>` | Perturbación: cambio de PWM del motor y el instante en que se aplica |
+| `j<0/1>` | Programación de ganancias según la pendiente local del freno |
 | `g<0/1>` | Prealimentación desactivada / activada |
 | `z<0/1>` | Integral por Euler / Tustin |
 | `e<us>` | Escalón del servo: 1 s antes, 6 s después; imprime CSV entre `INICIO` y `FIN` |
@@ -51,3 +54,14 @@ python host/finales.py COM9            # 2 velocidades x (lazo abierto, PID) x 3
 python host/ajuste.py COM9             # barrido de ganancias
 ```
 `experimento.py` guarda cada corrida en `datos/experimentos/` y agrega sus métricas (IAE, RMSE, tiempo de frenado, oscilación, % de saturación) a `datos/experimentos/resumen.csv`.
+
+## Puntos extra
+```
+python host/identificar.py COM9             # identificacion semiautomatica (calibra, 3 escalones, ajuste y validacion)
+python host/extras.py COM9 muestreo         # Ts 20/40 ms y Euler/Tustin
+python host/extras.py COM9 ganancias        # ganancias fijas contra programadas, PWM 150 y 200
+python host/extras.py COM9 perturbacion     # escalon de +40 en el PWM del motor durante el sostenimiento
+python host/extras.py COM9 abs              # frenado brusco sin y con antibloqueo
+```
+Los resultados quedan en `datos/extras/` y `datos/identificacion/` (requiere `pip install numpy matplotlib`).
+
