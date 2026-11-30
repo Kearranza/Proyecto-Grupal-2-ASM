@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from banco import Banco
-from calibrar import calibrar
+from calibrar import calibrar, u_para
 from experimento import correr, metricas
 
 DATOS = Path(__file__).resolve().parent.parent / "datos" / "finales"
@@ -29,8 +29,7 @@ with open(resumen, "w", newline="") as fr:
     for pwm in map(int, a.pwms.split(",")):
         cal = calibrar(b, pwm)
         wfin = round(a.fraccion * cal["w0"])
-        pend = (cal["u_mitad"] - cal["u_contacto"]) / (cal["w0"] - cal["w_mitad"])
-        ufijo = round(cal["u_contacto"] + (cal["w0"] - wfin) * pend)
+        ufijo = u_para(cal, wfin)
         lim = (round(cal["u_contacto"] - 10), round(cal["u_mitad"] + (cal["u_mitad"] - cal["u_contacto"]) / 2))
         print(f"PWM {pwm}: w0={cal['w0']:.0f} rpm  wfin={wfin} rpm  accion fija u={ufijo}")
         b.enviar(f"m{pwm}")

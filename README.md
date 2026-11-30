@@ -20,7 +20,8 @@
 | `m<pwm>` | PWM del motor (0–220) |
 | `u<us>` | Pulso del servo en µs |
 | `c` | Calibra el freno (motor encendido): imprime `CAL_W0`, `MAP,u,w` y `CAL_FIN,u_contacto,w0,u_mitad,w_mitad` |
-| `q<u0>,<w0>,<um>,<wm>` | Carga una calibración guardada |
+| `q<u0>,<w0>,<um>,<wm>` | Carga una calibración guardada (borra la tabla) |
+| `w<u>,<rpm>` | Agrega un punto a la tabla de prealimentación (los scripts la envían solos) |
 | `p<rpm>` | Maniobra con PID: 1 s suelto, rampa hasta `rpm` y sostenimiento |
 | `a<us>` | Maniobra a lazo abierto con acción fija `us` |
 | `r<ms>` / `h<ms>` | Duración de la rampa / del sostenimiento (3000 / 3000) |
