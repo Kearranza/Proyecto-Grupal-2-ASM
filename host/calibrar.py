@@ -22,7 +22,8 @@ def tabla(cal, n=12):
     puntos = [(int(us[0]), ws[0])]
     for k in range(1, n):
         objetivo = ws[0] + (ws[-1] - ws[0]) * k / (n - 1)
-        i = next(j for j in range(len(ws)) if ws[j] <= objetivo)
+        # el ultimo nivel puede quedar apenas por debajo de ws[-1] por redondeo; en ese caso se usa el ultimo punto
+        i = next((j for j in range(len(ws)) if ws[j] <= objetivo + 1e-6), len(ws) - 1)
         if int(us[i]) > puntos[-1][0] and ws[i] < puntos[-1][1]:
             puntos.append((int(us[i]), ws[i]))
     return puntos

@@ -97,6 +97,26 @@ def finales():
     fig.savefig(FIG / "finales.pdf")
 
 
+def extras():
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.0, 1.9))
+    for archivo, nombre, col in (("abierto_pert_2.csv", "Lazo abierto", "C1"), ("pid_pert_2.csv", "PID", "C0")):
+        d = leer(DATOS / "extras" / "perturbacion" / archivo)
+        a1.plot(d["t_s"], d["rpm_f"], color=col, label=nombre)
+    a1.plot(d["t_s"], d["ref"], "k--", lw=1.2, label="Referencia")
+    a1.axvline(4.0, color="gray", ls=":", lw=0.8)
+    a1.set_title("Perturbación: +40 de PWM en t = 4 s")
+    for archivo, nombre, col in (("sin_abs_1.csv", "Sin antibloqueo", "C3"), ("con_abs_1.csv", "Con antibloqueo", "C2")):
+        d = leer(DATOS / "extras" / "abs" / archivo)
+        a2.plot(d["t_s"], d["rpm_f"], color=col, label=nombre)
+    a2.set_title("Frenado brusco a lazo abierto")
+    for ax in (a1, a2):
+        ax.set_xlabel("t (s)")
+        ax.set_ylabel(r"$\omega$ (rpm)")
+        ax.legend(loc="upper right", fontsize=6)
+    fig.tight_layout()
+    fig.savefig(FIG / "extras.pdf")
+
+
 def tabla():
     res = list(csv.DictReader(open(DATOS / "finales" / FINALES)))
     filas = []
@@ -119,5 +139,6 @@ if __name__ == "__main__":
     escalon()
     ajuste()
     finales()
+    extras()
     tabla()
     print(f"figuras -> {FIG}")

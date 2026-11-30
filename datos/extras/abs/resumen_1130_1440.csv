@@ -1,0 +1,7 @@
+caso,rep,archivo,w_min,pct_bloqueado,w_media,eventos_abs,pct_liberado
+sin_abs,1,sin_abs_1.csv,0.0,87.065,26.59,0,0.0
+con_abs,1,con_abs_1.csv,0.0,17.91,114.887,8,40.299
+sin_abs,2,sin_abs_2.csv,0.0,87.065,25.986,0,0.0
+con_abs,2,con_abs_2.csv,0.0,19.403,110.316,7,38.806
+sin_abs,3,sin_abs_3.csv,0.0,86.567,25.064,0,0.0
+con_abs,3,con_abs_3.csv,0.0,13.93,122.474,8,47.761
