@@ -1,42 +1,32 @@
-% Diseno del PID: sintonia IMC sobre el modelo FOPDT, discretizacion y polos/ceros del lazo cerrado
-% Modelo local identificado (actualizar K, L y tau con identificar.m)
-K   = -3.5;     % rpm/us
+% Diseno del PID: sintonia IMC inicial, ganancias finales y analisis en z del lazo cerrado
 L   = 0.14;     % s
-tau = 0.05;     % s
+tau = 0.047;    % s
 Ts  = 0.02;     % s
+Ks  = [2.8 15]; % |K| medio y maximo local (rpm/us)
 
-s = tf('s');
-G = tf(K, [tau 1], 'InputDelay', L);
-
-% IMC/SIMC para FOPDT: tc = L (compromiso entre rapidez y robustez)
+% IMC/SIMC con tc = L y |K| = 3.5 (primera sintonia, oscilo en el banco)
 tc = L;
-Kc = tau / (abs(K) * (tc + L));
+Kc = tau / (3.5 * (tc + L));
 Ti = min(tau, 4 * (tc + L));
-Kp = Kc;
-Ki = Kc / Ti;
-Kd = 0;
-fprintf('Kp = %.4f us/rpm   Ki = %.4f us/(rpm s)   Kd = %.4f\n', Kp, Ki, Kd);
+fprintf('IMC: Kp = %.3f  Ki = %.2f\n', Kc, Kc / Ti);
 
-% el error se define e = w - ref (mas velocidad -> mas freno), por eso el lazo usa -G
-C  = pid(Kp, Ki, Kd);
-Cd = c2d(C, Ts, 'tustin');
-Gd = c2d(-G, Ts, 'zoh');            % el retardo queda como z^-7
+% ganancias de los experimentos (IMC, final)
+G = [0.05 1.0 0; 0.04 0.3 0.001];
+z = tf('z', Ts);
+a = exp(-Ts / tau);
+for i = 1:2
+    Kp = G(i,1); Ki = G(i,2); Kd = G(i,3);
+    C = Kp + Ki * Ts * z / (z - 1) + Kd * (z - 1) / (Ts * z);   % rectangular + derivada hacia atras
+    for K = Ks
+        P = K * (1 - a) * z^-8 / (1 - a * z^-1);                % ZOH + retardo de 7 muestras
+        Lz = minreal(C * P);
+        T = feedback(Lz, 1);
+        [Gm, Pm] = margin(Lz);
+        fprintf('Kp=%.2f Ki=%.1f Kd=%.3f |K|=%4.1f  max|p|=%.3f  MF=%5.1f  MG=%5.1f dB\n', ...
+            Kp, Ki, Kd, K, max(abs(pole(T))), Pm, 20*log10(Gm));
+    end
+end
 
-Lz = Cd * Gd;
-T  = feedback(Lz, 1);
-
-fprintf('\nControlador discreto (Tustin):\n'); Cd
-[Gm, Pm, Wcg, Wcp] = margin(Lz);
-fprintf('Margen de ganancia = %.2f dB   margen de fase = %.1f grados\n', 20*log10(Gm), Pm);
-
-figure; pzmap(T); grid on; title('Polos y ceros del lazo cerrado (z)');
-figure; pzmap(Cd); grid on; title('Polos y ceros del controlador (z)');
-figure; step(T, 2); grid on; title('Respuesta al escalon del lazo cerrado (modelo)');
-figure; margin(Lz); grid on;
-
-% comparacion de discretizaciones (punto extra)
-Ce = c2d(C, Ts, 'zoh');
-Te = feedback(Ce * Gd, 1);
-figure; step(T, Te, 2); grid on; legend('Tustin', 'Euler (ZOH)'); title('Comparacion de discretizaciones');
-
-polos_lc = pole(T)
+figure; pzmap(T); grid on; title('Lazo cerrado final con |K| maximo');
+figure; step(feedback(minreal(C * Ks(1) * (1 - a) * z^-8 / (1 - a * z^-1)), 1), 3); grid on;
+title('Respuesta al escalon del lazo cerrado final (|K| medio)');
