@@ -5,6 +5,9 @@
 - `host/`: scripts de Python para calibrar y capturar datos (requiere `pip install pyserial`).
 - `matlab/`: identificación del modelo.
 - `datos/`: CSV y calibraciones.
+- `docs/paper/paper.tex`: paper en formato IEEE (compilar en Overleaf con `IEEEtran`).
+- `docs/figuras/`: figuras del paper, generadas con `python host/graficas.py` (requiere `pip install matplotlib`).
+- `host/analisis_z.py`: polos, ceros y márgenes del lazo cerrado en Z (requiere `numpy`).
 
 ## Conexiones
 | Arduino | Conecta a |
