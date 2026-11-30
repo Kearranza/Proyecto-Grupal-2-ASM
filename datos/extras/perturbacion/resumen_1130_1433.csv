@@ -1,0 +1,7 @@
+caso,rep,archivo,IAE,RMSE,osc_std,w_final,error_final,sat_pct
+abierto_pert,1,abierto_pert_1.csv,486.434,84.275,21.166,283.26,123.26,0.0
+pid_pert,1,pid_pert_1.csv,137.604,26.37,24.726,178.885,6.885,0.0
+abierto_pert,2,abierto_pert_2.csv,496.308,79.294,3.587,277.267,105.267,0.0
+pid_pert,2,pid_pert_2.csv,146.454,29.093,27.137,171.053,-0.947,0.0
+abierto_pert,3,abierto_pert_3.csv,497.906,83.816,5.413,292.021,120.021,0.0
+pid_pert,3,pid_pert_3.csv,181.274,34.492,44.646,163.421,-8.579,0.57

@@ -1,0 +1,208 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\IfFileExists{spanish.ldf}{\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}}{}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\graphicspath{{../figuras/}{figuras/}}
+\providecommand{\figurename}{Figura}
+\renewcommand{\figurename}{Fig.}
+\renewcommand{\tablename}{Tabla}
+\renewcommand{\refname}{Referencias}
+
+\begin{document}
+
+\title{Control PID digital de un banco didáctico de frenado accionado por servomotor}
+
+\author{\IEEEauthorblockN{Santiago Brenes Torres, Kevin Antonio Carranza Blanco, Luis David Delgado Jiménez,\\
+Gretchell Roxana Ochoa Quintero}
+\IEEEauthorblockA{Escuela de Ingeniería en Computadores, Instituto Tecnológico de Costa Rica\\
+CE1110 Análisis de Señales Mixtas}}
+
+\maketitle
+
+\begin{abstract}
+This paper presents the design, identification and digital control of a low-cost braking test bench. A DC gear motor spins a plywood disc, a hobby servomotor presses a rubber pad against the disc rim, and an optical sensor reads 24 windows cut in the disc to estimate angular speed. An Arduino UNO runs the acquisition and a discrete PID controller with a 20 ms sampling period. Open-loop experiments show that the brake is strongly nonlinear: it has a dead zone up to the contact point, a staircase-shaped static map caused by the servo dead band, and a gain that changes between sessions as the pad wears. Around an operating point, the plant is described by a first-order-plus-dead-time model whose delay (0.14 s) dominates its time constant (0.047 s). The controller combines a feedforward table obtained from an automatic calibration with a PID that includes conditional-integration anti-windup, an integral dead band and actuator dither. A first tuning based on the internal model control rules oscillated; a z-domain analysis shows that it becomes unstable for the largest local gains of the brake, which motivated a more conservative tuning that was then adjusted experimentally. In the final tests, with three repetitions at two initial speeds, the PID reduced the integral absolute error of the tracked deceleration ramp by a factor of about 2.5 with respect to fixed open-loop braking and kept the final error within 7 rpm, at the cost of larger speed oscillations.
+\end{abstract}
+
+\begin{IEEEkeywords}
+control PID digital, identificación experimental, freno por fricción, zona muerta, anti-windup, muestreo
+\end{IEEEkeywords}
+
+\section{Introducción}
+Un ABS modula la presión del freno a partir de la velocidad de la rueda para detener el vehículo sin bloquearla \cite{savaresi}. Este trabajo reproduce, a escala didáctica, ese lazo interno: regular la velocidad de un disco durante una maniobra de frenado con un PID digital diseñado a partir de un modelo experimental. La Sección~II resume el marco teórico; las Secciones~III y IV describen la planta y su modelo; las Secciones~V a VII, el diseño, el ajuste y los experimentos finales; la Sección~VIII, los puntos adicionales; y al final se exponen conclusiones y recomendaciones.
+
+\section{Marco teórico}
+\subsection{Modelo rotacional y frenado por fricción}
+La dinámica del disco se describe por $J\dot\omega=\tau_m-\tau_f(\omega)-\tau_b(u)$, donde $J$ es la inercia, $\tau_m$ el par del motor, $\tau_f$ la fricción interna y $\tau_b$ el par de frenado producido por la fuerza normal de la zapata. A PWM fijo, $\tau_m$ decrece con $\omega$ y el disco tiende a una velocidad de equilibrio. La fricción seca depende de la presión y del estado de las superficies, e introduce adherencia-deslizamiento e histéresis \cite{armstrong}.
+
+\subsection{Linealización y sus límites}
+Alrededor de un punto de operación $(u_0,\omega_0)$, la relación entre la acción de frenado y la velocidad se aproxima por un modelo de primer orden con retardo (FOPDT), $G(s)=Ke^{-Ls}/(\tau s+1)$. Solo es válida en un entorno pequeño: no representa la zona muerta antes del contacto, el bloqueo, ni la variación de $K$ con la velocidad y el desgaste, que puede afectar la estabilidad del lazo cerrado.
+
+\subsection{Identificación experimental}
+La respuesta al escalón permite estimar $K$, $L$ y $\tau$; el modelo debe validarse con datos no usados en el ajuste y declararse su intervalo de validez \cite{ljung}.
+
+\subsection{PID digital, muestreo y no linealidades del actuador}
+El PID discreto se obtiene discretizando $C(s)=K_p+K_i/s+K_ds$ con periodo $T_s$; con integración rectangular y derivada hacia atrás, $C(z)=K_p+K_iT_s\,z/(z-1)+K_d(z-1)/(T_sz)$ \cite{franklin,ogata}. La regla práctica es elegir $T_s$ entre $1/10$ y $1/4$ del tiempo de subida, y considerar el retardo de medio periodo que añade el retenedor de orden cero. Las reglas de sintonía IMC/SIMC para un FOPDT dan $K_c=\tau/[|K|(\tau_c+L)]$ y $T_i=\min(\tau,4(\tau_c+L))$ \cite{skogestad}. Cuando el actuador satura, el integral debe protegerse con anti-windup \cite{astrom}. Una zona muerta en el actuador produce ciclos límite con acción integral; el \emph{dither}, una señal rápida de pequeña amplitud sumada al mando, promedia la no linealidad y reduce ese efecto \cite{zames}.
+
+\section{Planta experimental}
+El banco usa una estructura de plywood de 5.5\,mm cortada con láser. Un motorreductor JGB37-520 (12\,V, 600\,rpm) montado verticalmente gira un disco de 120\,mm con un anillo de 24 ventanas. El freno es un servomotor MG996 alimentado a 6\,V por un convertidor XL4005; su brazo empuja una zapata de borrador recubierta de esponja contra el canto del disco. Un sensor reflectivo KY-033 bajo el disco detecta las ventanas. Un Arduino UNO lee el sensor por interrupción (D2), comanda el motor mediante un L298 (PWM en D5) y el servo (D9); todas las tierras son comunes y el motor y el servo comparten una fuente de 12\,V. El firmware limita el PWM por seguridad.
+
+La velocidad se calcula con el periodo promedio entre ventanas en cada intervalo de 20\,ms, con un filtro antirrebote por estado que elimina los conteos dobles en los bordes. Una rutina de calibración automática mide la velocidad libre, sube el pulso del servo de 1\,$\mu$s en 1\,$\mu$s y detecta el contacto cuando la velocidad cae 3\,\% durante tres ventanas seguidas, registrando el mapa estático $\omega(u)$ (Fig.~\ref{fig:mapa}). Con PWM 150 y 200 el disco arranca de forma repetible a unos 285 y 375\,rpm.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{mapa.pdf}
+\caption{Mapa estático medido en la calibración. Las líneas punteadas marcan el contacto detectado. Se observan la zona muerta, los escalones del servo y la caída abrupta cerca del bloqueo.}
+\label{fig:mapa}
+\end{figure}
+
+\section{Modelo de la planta}
+Con el motor a PWM fijo se aplicaron escalones de 20\,$\mu$s al servo desde el punto de contacto, con tres repeticiones (Fig.~\ref{fig:escalon}). Las capturas 1 y 2 se usaron para estimar el modelo y la 3 para validarlo. El resultado fue
+\begin{equation}
+G(s)=\frac{\Delta\Omega(s)}{\Delta U(s)}=\frac{-1.46\,e^{-0.14s}}{0.047s+1}\quad\left[\tfrac{\text{rpm}}{\mu\text{s}}\right],
+\end{equation}
+con un polo en $s=-21.3$ y sin ceros. Un modelo de segundo orden no mejoró el ajuste (48.7\,\% contra 48.9\,\%). El ajuste de validación fue de 29.8\,\%: el modelo reproduce el retardo y la rapidez de la caída, pero no la variación de ganancia entre ensayos ni la oscilación de una vez por vuelta causada por el cabeceo del disco. El retardo, producido por el servo y el contacto, domina la dinámica ($L\gg\tau$).
+
+Después de recubrir la zapata con esponja para ampliar el intervalo útil del freno, la ganancia estática se reestimó con la pendiente media del mapa entre el contacto y el punto de media velocidad: $K\approx-2.8$\,rpm/$\mu$s a PWM 150 y $-3.6$\,rpm/$\mu$s a PWM 200, conservando $L$ y $\tau$. El modelo es válido para PWM fijo, $u$ entre el contacto y el punto de media velocidad (unos 50\,$\mu$s) y $\omega$ entre $0.5\omega_0$ y $\omega_0$. Dentro de ese intervalo la pendiente local varía entre 1 y unos 15\,rpm/$\mu$s por los escalones del servo (Fig.~\ref{fig:mapa}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{escalon.pdf}
+\caption{Respuestas medidas a un escalón de 20\,$\mu$s en $t=1$\,s y modelo FOPDT identificado.}
+\label{fig:escalon}
+\end{figure}
+
+\textbf{Muestreo.} Se eligió $T_s=20$\,ms. El tiempo de subida de la planta es del orden de $L+2.2\tau\approx0.24$\,s, de modo que el transitorio contiene unas 12 muestras y el retardo equivale a 7 muestras. A 275\,rpm pasan unas dos ventanas por periodo, suficientes para estimar la velocidad, y el servo solo actualiza su posición cada 20\,ms, por lo que un periodo menor no aportaría información.
+
+\section{Diseño del controlador}
+El error se define como $e=\omega-r$, de modo que un error positivo pide más freno. La acción de control es
+\begin{equation}
+\begin{split}
+u[k]={}&u_{ff}\!\left(r[k+10]\right)+K_pe[k]+K_iT_s\sum_{j\le k}e_I[j]\\
+&+\frac{K_d}{T_s}\left(\omega_f[k]-\omega_f[k-1]\right),
+\end{split}
+\end{equation}
+donde $u_{ff}$ interpola una tabla de 12 puntos del mapa de calibración evaluada con la referencia adelantada 200\,ms para compensar el retardo; la derivada actúa sobre la velocidad filtrada ($\omega_f$, IIR con $\alpha=0.3$) para no amplificar el ruido ni reaccionar a los cambios de referencia; y $e_I=0$ si $|e|<5$\,rpm (banda muerta del integral). La salida se satura entre el contacto menos 10\,$\mu$s y 1.5 veces el intervalo útil, y el integral solo se actualiza si la salida no está saturada (anti-windup por integración condicional). Se suma un \emph{dither} de $\pm3\,\mu$s alternado en cada muestra.
+
+La sintonía IMC con $\tau_c=L$ y $|K|=3.5$ da $K_p=0.05$ y $K_i=1.0$. Para el análisis en $z$, la planta con retenedor de orden cero es $P(z)=|K|(1-a)z^{-1}z^{-7}/(1-az^{-1})$ con $a=e^{-T_s/\tau}=0.653$. El controlador final ($K_p=0.04$, $K_i=0.3$, $K_d=0.001$) tiene polos en $z=1$ y $z=0$ y ceros en $z=0.833$ y $z=0.625$. La Tabla~\ref{tab:z} resume el lazo cerrado: las ganancias IMC son estables con la pendiente media, pero se inestabilizan para la pendiente local máxima de 15\,rpm/$\mu$s, lo que explica la oscilación observada con ellas. Las ganancias finales mantienen todos los polos dentro del círculo unitario en todo ese intervalo; su polo dominante en $z\approx0.98$ (constante de tiempo de 1.2\,s) refleja una sintonía conservadora que prioriza robustez.
+
+\begin{table}[t]
+\centering
+\caption{Análisis en $z$ del lazo cerrado según la ganancia local}
+\label{tab:z}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Ganancias & $|K|$ & $\max|p|$ & MF ($^\circ$) & MG (dB) \\
+\midrule
+IMC (0.05, 1.0, 0) & 2.8 & 0.873 & 67.7 & 11.4 \\
+IMC (0.05, 1.0, 0) & 15 & 1.038 & inestable & $-3.1$ \\
+Final (0.04, 0.3, 0.001) & 2.8 & 0.983 & 87.4 & 19.8 \\
+Final (0.04, 0.3, 0.001) & 15 & 0.912 & 71.2 & 5.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Ajuste experimental}
+Se probaron ocho combinaciones en una maniobra a PWM 150 que lleva la referencia de la velocidad libre a 160\,rpm en 3\,s y la sostiene 3\,s (Tabla~\ref{tab:ajuste}). Con solo acción proporcional queda error permanente, y al subir $K_p$ aparece oscilación. La acción integral elimina el error final, pero con $K_i=0.6$ la oscilación crece. Una derivada pequeña amortiguó la oscilación (5.2\,rpm), mientras que $K_d=0.003$ amplificó el ruido de medición. Las ganancias IMC ($K_p=0.05$, $K_i=1.0$) habían producido un ciclo límite de unos $\pm20$\,rpm. Se eligieron $K_p=0.04$, $K_i=0.3$ y $K_d=0.001$. La banda muerta del integral y el \emph{dither} redujeron la variabilidad entre repeticiones (IAE de 85 a 97, frente a 76 a 116 sin \emph{dither}).
+
+\begin{table}[t]
+\centering
+\caption{Barrido de ganancias (PWM 150, una corrida cada una)}
+\label{tab:ajuste}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+$K_p$, $K_i$, $K_d$ & IAE & RMSE & Osc. & $e_{final}$ \\
+\midrule
+0.02, 0, 0 & 116.6 & 22.8 & 13.6 & 6.5 \\
+0.04, 0, 0 & 215.4 & 39.2 & 27.5 & 12.8 \\
+0.02, 0.3, 0 & 93.1 & 17.4 & 15.5 & 11.0 \\
+0.04, 0.3, 0 & 104.9 & 20.1 & 9.2 & 15.2 \\
+0.02, 0.6, 0 & 89.8 & 17.1 & 18.8 & 1.3 \\
+0.04, 0.6, 0 & 107.7 & 21.9 & 25.9 & $-4.9$ \\
+\textbf{0.04, 0.3, 0.001} & \textbf{71.1} & \textbf{15.5} & \textbf{5.2} & $\mathbf{-1.8}$ \\
+0.04, 0.3, 0.003 & 104.0 & 19.4 & 15.7 & $-0.5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Experimentos finales}
+Se compararon el frenado a lazo abierto con acción fija y el frenado con PID, con tres repeticiones por condición y dos velocidades iniciales. Antes de cada velocidad se recalibró el freno; la referencia baja en rampa hasta el 58\,\% de la velocidad libre y la acción fija es el pulso que, según el mapa, produce esa velocidad. Las condiciones se alternaron para que el desgaste afectara a ambas por igual. La Fig.~\ref{fig:finales} muestra las seis corridas por velocidad y la Tabla~\ref{tab:finales}, las métricas.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{finales.pdf}
+\caption{Experimentos finales: velocidad filtrada (arriba) y acción de control (abajo) para tres repeticiones de cada condición.}
+\label{fig:finales}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Métricas de los experimentos finales (media $\pm$ desviación, 3 repeticiones)}
+\label{tab:finales}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+PWM & Modo & IAE & RMSE & $e_{final}$ & Osc. \\
+\midrule
+150 & Abierto & $224\pm13$ & $50\pm2$ & $4\pm16$ & $8\pm3$ \\
+150 & PID & $\mathbf{86\pm15}$ & $\mathbf{18\pm4}$ & $\mathbf{5\pm1}$ & $18\pm3$ \\
+200 & Abierto & $276\pm60$ & $52\pm12$ & $51\pm18$ & $7\pm3$ \\
+200 & PID & $\mathbf{112\pm14}$ & $\mathbf{23\pm3}$ & $\mathbf{1\pm7}$ & $28\pm2$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El PID redujo el IAE y el RMSE unas 2.5 veces en ambas velocidades. Su principal ventaja es la repetibilidad: con la misma acción fija, el error final del lazo abierto varió entre $-13$ y $+20$\,rpm a PWM 150 y entre $+31$ y $+66$\,rpm a PWM 200, mientras que el PID terminó siempre a menos de 7\,rpm de la referencia. Ninguna corrida saturó la acción de control. El costo es una oscilación mayor (18 a 28\,rpm), causada por la corrección continua frente a la histéresis del servo y la fricción.
+
+La Fig.~\ref{fig:finales} muestra por qué una menor duración del frenado no demuestra por sí sola un mejor ABS. El lazo abierto reduce la velocidad en menos de 0.5\,s, mucho antes que el PID, pero lo hace sin seguir la trayectoria pedida, se pasa del valor objetivo y su resultado cambia entre ensayos. En un vehículo, la desaceleración más brusca posible tiende a bloquear la rueda y a perder control direccional; el objetivo es una desaceleración controlada y repetible, que se evalúa con el error de seguimiento, la oscilación, el esfuerzo del actuador y la variabilidad, no solo con el tiempo de frenado.
+
+\section{Puntos adicionales}
+La Tabla~\ref{tab:extras} y la Fig.~\ref{fig:extras} resumen los ensayos adicionales, con tres repeticiones alternadas por caso. \textbf{Identificación semiautomática:} un script calibra, aplica tres escalones, ajusta el FOPDT con dos y valida con el tercero. Con la zapata de esponja obtuvo $K=-2.04$\,rpm/$\mu$s, $L=0.02$\,s y $\tau=0.60$\,s (ajuste de 69 y 61\,\%), más lento por la compresión de la esponja; la validación (11.5\,\%) volvió a mostrar la variación de ganancia entre ensayos. \textbf{Muestreo y discretización:} $T_s=20$\,ms con integración rectangular dio el menor IAE; con 40\,ms el retardo ocupa menos muestras y la variabilidad crece. \textbf{Programación de ganancias:} escalar las ganancias con la pendiente local del mapa empeoró el desempeño, porque reduce la acción justo donde la histéresis exige corregir. \textbf{Perturbación:} un aumento de 40 en el PWM durante el sostenimiento llevó el lazo abierto a más de 100\,rpm sobre la referencia, mientras el PID la recuperó. \textbf{Antibloqueo:} ante una acción que bloquea el disco, liberar el freno 120\,ms cuando la velocidad cae bajo el 30\,\% o la desaceleración supera 800\,rpm/s redujo el tiempo bloqueado de 87 a 17\,\%.
+
+\begin{table}[t]
+\centering
+\caption{Resultados de los puntos adicionales (media de 3 repeticiones)}
+\label{tab:extras}
+\begin{tabular}{@{}llc@{}}
+\toprule
+Ensayo & Caso & Resultado \\
+\midrule
+Muestreo & 20\,ms Euler / Tustin & IAE 52 / 58 \\
+ & 40\,ms Euler / Tustin & IAE 62 / 57 \\
+Ganancias & 150: fijas / progr. & IAE 65 / 111 \\
+ & 200: fijas / progr. & IAE 97 / 122 \\
+Perturbación & Abierto / PID & $e_{final}$ +116 / $-1$ rpm \\
+Antibloqueo & Sin / con & bloqueado 87 / 17\,\% \\
+ & Sin / con & $\bar\omega$ 26 / 116 rpm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{extras.pdf}
+\caption{Rechazo de una perturbación en el PWM del motor (izquierda) y frenado brusco sin y con antibloqueo (derecha).}
+\label{fig:extras}
+\end{figure*}
+
+\section{Conclusiones}
+Se construyó un banco de frenado de bajo costo con medición de velocidad, calibración automática y control PID digital a 20\,ms. La identificación mostró que el retardo domina la dinámica y que el freno es fuertemente no lineal, con zona muerta, escalones e histéresis del servo, y ganancia que cambia con el desgaste. El análisis en $z$ explicó por qué la sintonía IMC basada en la pendiente media oscilaba y justificó una sintonía más conservadora. Con prealimentación por tabla, anti-windup, banda muerta del integral y \emph{dither}, el PID siguió una rampa de frenado con un error 2.5 veces menor que el frenado fijo y con un resultado final mucho más repetible, a cambio de más oscilación.
+
+\section{Recomendaciones}
+Para reducir la oscilación conviene un actuador con menor zona muerta o una zapata con rigidez más uniforme, y centrar mejor el disco para eliminar la perturbación de una vez por vuelta. La programación de ganancias debería basarse en la histéresis medida del actuador y no solo en la pendiente del mapa. También se recomienda recalibrar al inicio de cada sesión y validar el modelo con ensayos en varios puntos de operación.
+
+\begin{thebibliography}{9}
+\bibitem{savaresi} S. M. Savaresi and M. Tanelli, \emph{Active Braking Control Systems Design for Vehicles}. London, U.K.: Springer, 2010.
+\bibitem{armstrong} B. Armstrong-Hélouvry, P. Dupont, and C. Canudas de Wit, ``A survey of models, analysis tools and compensation methods for the control of machines with friction,'' \emph{Automatica}, vol. 30, no. 7, pp. 1083--1138, 1994.
+\bibitem{ljung} L. Ljung, \emph{System Identification: Theory for the User}, 2nd ed. Upper Saddle River, NJ, USA: Prentice Hall, 1999.
+\bibitem{franklin} G. F. Franklin, J. D. Powell, and M. L. Workman, \emph{Digital Control of Dynamic Systems}, 3rd ed. Menlo Park, CA, USA: Addison-Wesley, 1998.
+\bibitem{ogata} K. Ogata, \emph{Discrete-Time Control Systems}, 2nd ed. Englewood Cliffs, NJ, USA: Prentice Hall, 1995.
+\bibitem{skogestad} S. Skogestad, ``Simple analytic rules for model reduction and PID controller tuning,'' \emph{J. Process Control}, vol. 13, no. 4, pp. 291--309, 2003.
+\bibitem{astrom} K. J. Åström and T. Hägglund, \emph{Advanced PID Control}. Research Triangle Park, NC, USA: ISA, 2006.
+\bibitem{zames} G. Zames and N. A. Shneydor, ``Dither in nonlinear systems,'' \emph{IEEE Trans. Autom. Control}, vol. 21, no. 5, pp. 660--667, 1976.
+\end{thebibliography}
+
+\end{document}

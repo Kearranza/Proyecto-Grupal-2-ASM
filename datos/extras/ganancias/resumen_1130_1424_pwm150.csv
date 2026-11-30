@@ -1,0 +1,7 @@
+caso,rep,archivo,IAE,RMSE,osc_std,w_final,error_final,sat_pct
+fijas_pwm150,1,fijas_pwm150_1.csv,77.576,18.476,28.24,172.06,2.06,0.0
+programadas_pwm150,1,programadas_pwm150_1.csv,102.1,19.754,24.147,169.804,-0.196,0.0
+fijas_pwm150,2,fijas_pwm150_2.csv,70.342,16.49,24.184,170.056,0.056,0.0
+programadas_pwm150,2,programadas_pwm150_2.csv,108.312,21.028,25.14,170.763,0.763,0.0
+fijas_pwm150,3,fijas_pwm150_3.csv,48.224,10.263,6.698,168.884,-1.116,0.0
+programadas_pwm150,3,programadas_pwm150_3.csv,121.844,23.743,28.74,172.781,2.781,0.0
