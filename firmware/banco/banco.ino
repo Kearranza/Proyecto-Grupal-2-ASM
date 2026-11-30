@@ -6,7 +6,7 @@ const int VENTANAS = 24;
 const unsigned long DEB_US = 1500;
 const int PWM_MAX = 220;
 const int U_LIBRE = 544, U_MAX = 1200;
-const int U_CAL_INICIO = 640, U_CAL_PASO = 2;
+const int U_CAL_INICIO = 560, U_CAL_PASO = 1;
 
 Servo freno;
 
@@ -23,7 +23,7 @@ Modo modo = REPOSO;
 unsigned long tickModo = 0;
 
 int uContacto = 0;
-float w0 = 0, sumaW = 0;
+float w0 = 0, wMax = 0, sumaW = 0;
 int nW = 0, faseCal = 0;
 
 int uAntes = U_LIBRE, uDespues = U_LIBRE;
@@ -88,14 +88,22 @@ void registrar() {
   Serial.println(rpmF, 1);
 }
 
-// estabiliza 2 s, mide w0 y sube u hasta que la velocidad cae 3 % (contacto) y luego al 50 %
+// mide w0 con el freno suelto (3 s) y luego sube u hasta que la velocidad cae 3 % (contacto) y luego al 50 %
 void pasoCalibrar() {
   unsigned long k = tick - tickModo;
   unsigned long kVentana = 300 / tsMs;
   if (faseCal == 0) {
-    if (k >= 1000 / tsMs) { sumaW += rpm; nW++; }
-    if (k >= 2000 / tsMs) {
+    if (k >= 2000 / tsMs) { sumaW += rpm; nW++; }
+    if (k >= 3000 / tsMs) {
       w0 = sumaW / nW;
+      if (w0 < 30) {
+        Serial.print(F("CAL_ERROR,")); Serial.println(w0, 1);
+        ponerServo(U_LIBRE);
+        modo = REPOSO;
+        return;
+      }
+      wMax = w0;
+      ponerServo(U_CAL_INICIO);
       sumaW = 0; nW = 0; faseCal = 1; tickModo = tick;
       Serial.print(F("CAL_W0,")); Serial.println(w0, 1);
     }
@@ -105,9 +113,11 @@ void pasoCalibrar() {
   if (k >= kVentana) {
     float w = sumaW / nW;
     Serial.print(F("MAP,")); Serial.print(uServo); Serial.print(','); Serial.println(w, 1);
-    if (uContacto == 0 && w < 0.97 * w0) uContacto = uServo;
-    if (w < 0.5 * w0 || uServo >= U_MAX) {
-      Serial.print(F("CAL_FIN,")); Serial.print(uContacto); Serial.print(','); Serial.println(w0, 1);
+    // la referencia es la mayor velocidad vista antes del contacto, por si el motor seguia acelerando
+    if (uContacto == 0 && w > wMax) wMax = w;
+    if (uContacto == 0 && w < 0.97 * wMax) uContacto = uServo;
+    if (w < 0.5 * wMax || uServo >= U_MAX) {
+      Serial.print(F("CAL_FIN,")); Serial.print(uContacto); Serial.print(','); Serial.println(wMax, 1);
       ponerServo(U_LIBRE);
       modo = REPOSO;
       return;
@@ -144,7 +154,7 @@ void ejecutar(String cmd) {
   else if (c == 'c') {
     if (pwm == 0) { Serial.println(F("# encender el motor antes de calibrar")); return; }
     uContacto = 0; faseCal = 0; sumaW = 0; nW = 0;
-    ponerServo(U_CAL_INICIO);
+    ponerServo(U_LIBRE);
     modo = CALIBRAR; tickModo = tick;
     Serial.println(F("CAL_INICIO"));
   }

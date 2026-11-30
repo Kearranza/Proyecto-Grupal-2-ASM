@@ -13,9 +13,16 @@ def calibrar(b, pwm, espera=6):
     time.sleep(espera)
     b.ser.reset_input_buffer()
     b.enviar("c")
-    fin, lineas = b.esperar("CAL_FIN")
+    fin, lineas = b.esperar("CAL_")
+    while fin.startswith("CAL_W0") or fin.startswith("CAL_INICIO"):
+        fin, mas = b.esperar("CAL_")
+        lineas += mas
+    if fin.startswith("CAL_ERROR"):
+        raise RuntimeError(f"el disco no gira (w0={fin.split(',')[1]} rpm): revisar la fuente de 12 V y el interruptor")
     mapa = [tuple(map(float, l.split(",")[1:])) for l in lineas if l.startswith("MAP,")]
     _, u0, w0 = fin.split(",")
+    if int(u0) == 0:
+        raise RuntimeError("el freno nunca toco el disco: revisar la alimentacion del servo y su posicion")
     return {"pwm": pwm, "u_contacto": int(u0), "w0": float(w0), "mapa": mapa}
 
 
