@@ -17,7 +17,7 @@
 | D7 / D8 | IN1 / IN2 del L298 |
 | D9 | Señal del servo |
 
-## Comandos seriales (115200, fin de línea `\n`)
+## Comandos seriales (115200 baudios, fin de línea `\n`)
 | Comando | Acción |
 |---|---|
 | `m<pwm>` | PWM del motor (0–220) |
